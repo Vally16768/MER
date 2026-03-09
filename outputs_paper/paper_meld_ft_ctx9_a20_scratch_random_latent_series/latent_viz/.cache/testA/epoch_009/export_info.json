@@ -1,0 +1,22 @@
+{
+  "source": "training_monitor",
+  "checkpoint_name": "in_memory",
+  "checkpoint_epoch": 9,
+  "epoch": 9,
+  "split": "testA",
+  "dataset_counts": {
+    "MEAD": 256
+  },
+  "n_samples": 256,
+  "subset_mode": "fixed_subset",
+  "projection_scope": "joint_tsne_over_epochs",
+  "epochs_in_projection": [
+    9
+  ],
+  "token_order": [
+    "CLS",
+    "audio",
+    "text"
+  ],
+  "created_at_utc": "2026-03-09T08:16:00.435390+00:00"
+}

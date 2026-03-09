@@ -34,6 +34,8 @@ data:
 model:
   audio_model: microsoft/wavlm-base
   text_model: roberta-base
+  audio_pretrained: true
+  text_pretrained: true
   pool_audio: mean_std
   pool_text: cls
   freeze_audio: false
@@ -76,3 +78,16 @@ training:
 output:
   root_dir: outputs
 
+visualization:
+  enabled: false
+  every_n_epochs: 1
+  splits: [testA, testB]
+  subset_size: 256
+  random_state: 42
+  out_dir_name: latent_viz
+  projection_mode: joint_tsne
+  caption_style: embedded
+  attention:
+    enabled: true
+  tsne:
+    enabled: true

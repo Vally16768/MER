@@ -1,11 +1,23 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Iterable
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 from torch.nn import init
+
+
+@dataclass(frozen=True)
+class LatentTrace:
+    logits: torch.Tensor
+    token_order: tuple[str, ...]
+    audio_shared: torch.Tensor | None = None
+    text_shared: torch.Tensor | None = None
+    attn_weights: torch.Tensor | None = None
+    audio_pooled: torch.Tensor | None = None
+    text_pooled: torch.Tensor | None = None
 
 
 class SwiGLU(nn.Module):
@@ -51,6 +63,13 @@ class TransformerBlock(nn.Module):
         x = x + attn_out
         x = x + self.ffn(x)
         return x
+
+    def trace(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        h = self.ln_attn(x)
+        attn_out, attn_weights = self.attn(h, h, h, need_weights=True, average_attn_weights=False)
+        x = x + attn_out
+        x = x + self.ffn(x)
+        return x, attn_weights
 
 
 class RobustATModel(nn.Module):
@@ -117,24 +136,32 @@ class RobustATModel(nn.Module):
             raise ValueError(f"Missing required modality input: {name}")
         return x
 
-    def _build_tokens(self, *, audio: torch.Tensor | None, text: torch.Tensor | None) -> torch.Tensor:
+    def _build_tokens(
+        self,
+        *,
+        audio: torch.Tensor | None,
+        text: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, tuple[str, ...], torch.Tensor | None, torch.Tensor | None]:
         bsz = None
         tokens: list[torch.Tensor] = []
         type_ids: list[int] = []
+        token_order: list[str] = []
+        audio_shared: torch.Tensor | None = None
+        text_shared: torch.Tensor | None = None
 
         if audio is not None:
             bsz = int(audio.shape[0])
-            a = self.norm_audio_in(audio)
-            a = self.proj_audio(a).unsqueeze(1)
-            tokens.append(a)
+            audio_shared = self.proj_audio(self.norm_audio_in(audio))
+            tokens.append(audio_shared.unsqueeze(1))
             type_ids.append(1)
+            token_order.append("audio")
 
         if text is not None:
             bsz = int(text.shape[0]) if bsz is None else bsz
-            t = self.norm_text_in(text)
-            t = self.proj_text(t).unsqueeze(1)
-            tokens.append(t)
+            text_shared = self.proj_text(self.norm_text_in(text))
+            tokens.append(text_shared.unsqueeze(1))
             type_ids.append(2)
+            token_order.append("text")
 
         if not tokens or bsz is None:
             raise ValueError("At least one modality input must be present.")
@@ -147,7 +174,7 @@ class RobustATModel(nn.Module):
         type_t = torch.tensor(type_ids, dtype=torch.long, device=device).view(1, -1).expand(bsz, -1)
         x = x + self.type_embed(type_t)
 
-        return torch.cat([cls, x], dim=1)  # (B, 1+n_tokens, D)
+        return torch.cat([cls, x], dim=1), tuple(["CLS", *token_order]), audio_shared, text_shared
 
     def forward(self, batch: dict[str, torch.Tensor | None]) -> torch.Tensor:
         audio = batch.get("audio")
@@ -166,9 +193,47 @@ class RobustATModel(nn.Module):
         else:
             raise RuntimeError(f"Unsupported modality set: {mods}")
 
-        x = self._build_tokens(audio=audio, text=text)
+        x, _, _, _ = self._build_tokens(audio=audio, text=text)
         x = self.encoder(x)
         pooled = x[:, 0, :]
         pooled = pooled + self.head(pooled)
         return self.classifier(pooled)
 
+    def trace(self, batch: dict[str, torch.Tensor | None]) -> LatentTrace:
+        audio = batch.get("audio")
+        text = batch.get("text")
+
+        mods = self.modalities
+        if mods == ["A", "T"]:
+            audio = self._require_tensor(audio, "audio")
+            text = self._require_tensor(text, "text")
+        elif mods == ["A"]:
+            audio = self._require_tensor(audio, "audio")
+            text = None
+        elif mods == ["T"]:
+            text = self._require_tensor(text, "text")
+            audio = None
+        else:
+            raise RuntimeError(f"Unsupported modality set: {mods}")
+
+        x, token_order, audio_shared, text_shared = self._build_tokens(audio=audio, text=text)
+        attn_layers: list[torch.Tensor] = []
+        if isinstance(self.encoder, nn.Sequential):
+            for layer in self.encoder:
+                if not isinstance(layer, TransformerBlock):
+                    raise TypeError(f"Unexpected encoder layer type: {type(layer)!r}")
+                x, attn_weights = layer.trace(x)
+                attn_layers.append(attn_weights)
+        else:
+            x = self.encoder(x)
+        pooled = x[:, 0, :]
+        pooled = pooled + self.head(pooled)
+        logits = self.classifier(pooled)
+        attn_weights = torch.stack(attn_layers, dim=0) if attn_layers else None
+        return LatentTrace(
+            logits=logits,
+            token_order=token_order,
+            audio_shared=audio_shared,
+            text_shared=text_shared,
+            attn_weights=attn_weights,
+        )

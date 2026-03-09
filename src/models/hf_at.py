@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from augmentation import apply_modality_dropout
-from .robust_at import RobustATModel
+from .robust_at import LatentTrace, RobustATModel
 
 
 def _infer_feature_vector_attention_mask(
@@ -90,6 +90,8 @@ class HFAudioTextModel(nn.Module):
         *,
         audio_model: str,
         text_model: str,
+        audio_pretrained: bool = True,
+        text_pretrained: bool = True,
         n_classes: int,
         hidden_dim: int = 256,
         num_layers: int = 4,
@@ -123,22 +125,32 @@ class HFAudioTextModel(nn.Module):
         self.modality_dropout_p = float(modality_dropout_p or 0.0)
 
         try:
-            from transformers import AutoModel  # type: ignore
+            from transformers import AutoConfig, AutoModel  # type: ignore
         except ModuleNotFoundError as exc:
             raise ModuleNotFoundError("Missing dependency `transformers`. Install it to use HFAudioTextModel.") from exc
 
         try:
-            self.audio_encoder = AutoModel.from_pretrained(audio_model)
+            if bool(audio_pretrained):
+                self.audio_encoder = AutoModel.from_pretrained(audio_model)
+            else:
+                audio_config = AutoConfig.from_pretrained(audio_model)
+                self.audio_encoder = AutoModel.from_config(audio_config)
         except Exception as exc:
+            mode = "pretrained" if bool(audio_pretrained) else "random-init from config"
             raise RuntimeError(
-                f"Failed to load audio encoder {audio_model!r}. If you are offline, pass a local path."
+                f"Failed to load audio encoder {audio_model!r} in {mode} mode."
             ) from exc
 
         try:
-            self.text_encoder = AutoModel.from_pretrained(text_model)
+            if bool(text_pretrained):
+                self.text_encoder = AutoModel.from_pretrained(text_model)
+            else:
+                text_config = AutoConfig.from_pretrained(text_model)
+                self.text_encoder = AutoModel.from_config(text_config)
         except Exception as exc:
+            mode = "pretrained" if bool(text_pretrained) else "random-init from config"
             raise RuntimeError(
-                f"Failed to load text encoder {text_model!r}. If you are offline, pass a local path."
+                f"Failed to load text encoder {text_model!r} in {mode} mode."
             ) from exc
 
         audio_dim = int(getattr(self.audio_encoder.config, "hidden_size", 0) or 0)
@@ -190,7 +202,12 @@ class HFAudioTextModel(nn.Module):
             return _masked_mean(hidden, mask)
         return hidden[:, 0, :]
 
-    def forward(self, batch: dict[str, torch.Tensor | None]) -> torch.Tensor:
+    def _encode_modalities(
+        self,
+        batch: dict[str, torch.Tensor | None],
+        *,
+        apply_train_moddrop: bool,
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
         audio_emb: torch.Tensor | None = None
         text_emb: torch.Tensor | None = None
 
@@ -213,9 +230,26 @@ class HFAudioTextModel(nn.Module):
             hidden_t = out_t.last_hidden_state
             text_emb = self._pool_text(hidden_t, text_mask)
 
-        if self.training and self.modality_dropout_p > 0 and audio_emb is not None and text_emb is not None:
+        if apply_train_moddrop and self.training and self.modality_dropout_p > 0 and audio_emb is not None and text_emb is not None:
             audio_emb, text_emb, _ = apply_modality_dropout(
                 audio=audio_emb, text=text_emb, p=self.modality_dropout_p, generator=None
             )
 
+        return audio_emb, text_emb
+
+    def forward(self, batch: dict[str, torch.Tensor | None]) -> torch.Tensor:
+        audio_emb, text_emb = self._encode_modalities(batch, apply_train_moddrop=True)
         return self.fusion({"audio": audio_emb, "text": text_emb})
+
+    def trace(self, batch: dict[str, torch.Tensor | None]) -> LatentTrace:
+        audio_emb, text_emb = self._encode_modalities(batch, apply_train_moddrop=False)
+        trace = self.fusion.trace({"audio": audio_emb, "text": text_emb})
+        return LatentTrace(
+            logits=trace.logits,
+            token_order=trace.token_order,
+            audio_shared=trace.audio_shared,
+            text_shared=trace.text_shared,
+            attn_weights=trace.attn_weights,
+            audio_pooled=audio_emb,
+            text_pooled=text_emb,
+        )

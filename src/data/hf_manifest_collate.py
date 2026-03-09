@@ -54,7 +54,14 @@ class ManifestCollator:
         audio_processor, text_tokenizer = _load_processors(audio_model=str(self.audio_model), text_model=str(self.text_model))
 
         labels = torch.stack([b["label"] for b in batch], dim=0)
-        out: dict[str, Any] = {"label": labels}
+        out: dict[str, Any] = {
+            "label": labels,
+            "id": [str(b.get("id", "")) for b in batch],
+            "dataset": [str(b.get("dataset", "")) for b in batch],
+            "speaker_id": [str(b.get("speaker_id", "")) for b in batch],
+            "transcript": [str(b.get("transcript", "")) for b in batch],
+            "label_name": [str(b.get("label_name", "")) for b in batch],
+        }
 
         modalities = [str(m).strip().upper() for m in self.modalities if str(m).strip()]
 

@@ -245,6 +245,7 @@ class ManifestATDataset(Dataset):
             "dataset": row.dataset,
             "speaker_id": row.speaker_id,
             "transcript": self.transcripts[int(idx)],
+            "label_name": self.class_names[int(self.labels[int(idx)])],
             "wav": wav,
             "label": torch.tensor(int(self.labels[int(idx)]), dtype=torch.long),
         }

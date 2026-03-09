@@ -94,6 +94,31 @@ class TestModelShapes(unittest.TestCase):
         out_t = model_t({"audio": None, "text": torch.randn(3, 768)})
         self.assertEqual(tuple(out_t.shape), (3, 7))
 
+    def test_robust_at_trace_shapes(self):
+        model = RobustATModel(
+            input_dim_audio=160,
+            input_dim_text=768,
+            hidden_dim=256,
+            n_classes=7,
+            num_layers=2,
+            num_heads=8,
+            ffn_mult=4,
+            modalities=["A", "T"],
+        ).cpu()
+
+        trace = model.trace({"audio": torch.randn(4, 160), "text": torch.randn(4, 768)})
+        self.assertEqual(trace.token_order, ("CLS", "audio", "text"))
+        self.assertEqual(tuple(trace.logits.shape), (4, 7))
+        self.assertIsNotNone(trace.audio_shared)
+        self.assertIsNotNone(trace.text_shared)
+        self.assertIsNotNone(trace.attn_weights)
+        assert trace.audio_shared is not None
+        assert trace.text_shared is not None
+        assert trace.attn_weights is not None
+        self.assertEqual(tuple(trace.audio_shared.shape), (4, 256))
+        self.assertEqual(tuple(trace.text_shared.shape), (4, 256))
+        self.assertEqual(tuple(trace.attn_weights.shape), (2, 4, 8, 3, 3))
+
 
 if __name__ == "__main__":
     unittest.main()
