@@ -208,18 +208,25 @@ def train_val_loop(
     feature_noise_std_audio: float = 0.0,
     feature_noise_std_text: float = 0.0,
     modality_dropout_p: float = 0.0,
+    start_epoch: int = 1,
+    initial_best_epoch: int | None = None,
+    initial_best_metric: float | None = None,
+    initial_epochs_since_improve: int = 0,
     on_best: Callable[[int, float], None] | None = None,
     on_epoch_end: Callable[[int, dict[str, Any], dict[str, Any]], None] | None = None,
 ) -> TrainLoopResult:
     history_train: list[dict[str, Any]] = []
     history_val: list[dict[str, Any]] = []
 
-    best_metric = _metric_init(best_metric_name)
-    best_epoch = -1
-    epochs_since_improve = 0
+    if int(start_epoch) < 1:
+        raise ValueError(f"start_epoch must be >= 1, got {start_epoch}")
+
+    best_metric = _metric_init(best_metric_name) if initial_best_metric is None else float(initial_best_metric)
+    best_epoch = -1 if initial_best_epoch is None else int(initial_best_epoch)
+    epochs_since_improve = max(0, int(initial_epochs_since_improve))
     stopped_early = False
 
-    for epoch in range(1, epochs + 1):
+    for epoch in range(int(start_epoch), int(epochs) + 1):
         wall_t0 = time.perf_counter()
         epoch_t0 = torch.cuda.Event(enable_timing=True) if device.type == "cuda" else None
         epoch_t1 = torch.cuda.Event(enable_timing=True) if device.type == "cuda" else None

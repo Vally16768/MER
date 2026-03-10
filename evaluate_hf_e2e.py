@@ -21,6 +21,7 @@ from config_utils import apply_overrides, load_yaml  # noqa: E402
 from data.manifest_at import ManifestATDataset  # noqa: E402
 from data.hf_manifest_collate import ManifestCollator  # noqa: E402
 from eval import run_evaluation  # noqa: E402
+from latent_viz import export_latent_visualizations, resolve_visualization_config  # noqa: E402
 from logging_utils import ensure_dir, get_git_commit_hash, load_checkpoint, write_json  # noqa: E402
 from metrics import to_jsonable  # noqa: E402
 from models.hf_at import HFAudioTextModel  # noqa: E402
@@ -42,6 +43,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--seed", type=int, help="Override seed.")
     p.add_argument("--device", type=str, help="Override device (cpu/cuda/auto).")
     p.add_argument("--output_dir", type=str, help="Override output directory.")
+    p.add_argument("--export_latent_viz", action="store_true", help="Export latent attention/t-SNE artifacts.")
     return p.parse_args()
 
 
@@ -133,6 +135,7 @@ def main() -> None:
 
     seed = int(cfg.get("training", {}).get("seed", 42))
     set_seed(seed)
+    viz_cfg = resolve_visualization_config(cfg.get("visualization", None), seed=seed)
 
     device = _select_device(str(cfg.get("training", {}).get("device", "cpu")))
 
@@ -198,6 +201,8 @@ def main() -> None:
     model_cfg = cfg.get("model", {})
     audio_model = str(model_cfg.get("audio_model", "microsoft/wavlm-base"))
     text_model = str(model_cfg.get("text_model", "roberta-base"))
+    audio_pretrained = bool(model_cfg.get("audio_pretrained", True))
+    text_pretrained = bool(model_cfg.get("text_pretrained", True))
     pool_audio = str(model_cfg.get("pool_audio", "mean"))
     pool_text = str(model_cfg.get("pool_text", "cls"))
     freeze_audio = bool(model_cfg.get("freeze_audio", False))
@@ -213,6 +218,8 @@ def main() -> None:
     model = HFAudioTextModel(
         audio_model=audio_model,
         text_model=text_model,
+        audio_pretrained=audio_pretrained,
+        text_pretrained=text_pretrained,
         n_classes=num_classes,
         hidden_dim=hidden_dim,
         num_layers=num_layers,
@@ -240,6 +247,7 @@ def main() -> None:
         model.load_state_dict(state, strict=True)
     except RuntimeError:
         model.load_state_dict(state, strict=False)
+    ckpt_epoch = int(ckpt_obj.get("epoch")) if isinstance(ckpt_obj, dict) and ckpt_obj.get("epoch") is not None else None
 
     model = model.to(device)
 
@@ -290,6 +298,22 @@ def main() -> None:
 
     if res.y_score_pos is not None:
         plot_binary_roc_pr(y_true=res.y_true, y_score=res.y_score_pos, plots_dir=os.path.join(out_dir, "plots"))
+
+    if args.export_latent_viz:
+        eval_tag = "_".join(str(split) for split in eval_splits)
+        export_latent_visualizations(
+            model=model,
+            dataloader=eval_loader,
+            device=device,
+            class_names=class_names,
+            out_dir=os.path.join(out_dir, viz_cfg.out_dir_name, f"eval_{eval_tag}"),
+            cfg=viz_cfg,
+            split=eval_tag,
+            checkpoint_name=os.path.basename(args.ckpt),
+            checkpoint_epoch=ckpt_epoch,
+            source="final_eval",
+            subset_mode="full_split",
+        )
 
     print(f"Eval outputs: {out_dir}")
     print(

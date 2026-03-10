@@ -1,0 +1,96 @@
+dataset:
+  name: MER_BUILDER_AT_HF_E2E_MELD_FT_CTX9_A20
+  num_classes: 7
+  class_names:
+  - anger
+  - disgust
+  - fear
+  - joy
+  - neutral
+  - sadness
+  - surprise
+modalities:
+- A
+- T
+data:
+  processed_dir: mer_dataset_builder/data/processed
+  train_splits:
+  - meld_train
+  val_splits:
+  - meld_dev
+  eval_splits:
+  - testB
+  max_audio_sec: 20.0
+  text_max_tokens: 320
+  include_speaker_in_text: true
+  meld_context_window: 9
+  meld_context_sep: ' </s> '
+  num_workers: 0
+  loader:
+    persistent_workers: true
+    prefetch_factor: 2
+  filter:
+    include_datasets_train:
+    - MELD
+    include_datasets_val:
+    - MELD
+    include_datasets_eval:
+    - MELD
+model:
+  audio_model: microsoft/wavlm-base
+  text_model: roberta-base
+  pool_audio: mean_std
+  pool_text: cls
+  freeze_audio: false
+  freeze_text: false
+  freeze_audio_feature_encoder: false
+  hidden_dim: 256
+  num_layers: 4
+  num_heads: 8
+  ffn_mult: 4
+  modality_dropout_p: 0.0
+  audio_pretrained: false
+  text_pretrained: false
+training:
+  device: auto
+  seed: 42
+  batch_size: 4
+  epochs: 12
+  learning_rate: 0.0001
+  lr_audio: 1.0e-05
+  lr_text: 1.0e-05
+  weight_decay: 0.0001
+  optimizer: adamw
+  class_weights: balanced
+  label_smoothing: 0.1
+  grad_clip_norm: 1.0
+  amp: true
+  grad_accum_steps: 8
+  scheduler:
+    type: reduceonplateau
+    metric: uar
+    mode: max
+    factor: 0.5
+    patience: 1
+    min_lr: 1.0e-06
+  patience: 3
+  min_delta: 0.0001
+  best_metric: UAR
+  init_ckpt: null
+output:
+  root_dir: C:\Users\E1554695\Desktop\projects\MER\outputs_paper
+  run_name: paper_meld_ft_ctx9_a20_scratch_random_latent_series
+  run_dir: C:\Users\E1554695\Desktop\projects\MER\outputs_paper\paper_meld_ft_ctx9_a20_scratch_random_latent_series
+meta:
+  resolved_at_utc: '2026-03-09T10:42:56.716675+00:00'
+  git_commit: be87c9262b0d7a7c94c2d4c2337ee87cd8eba99f
+  config_path: C:\Users\E1554695\Desktop\projects\MER\outputs_paper\paper_meld_ft_ctx9_a20_scratch_random_latent_series\config_resolved.yaml
+  cli_overrides: []
+visualization:
+  enabled: true
+  every_n_epochs: 1
+  splits:
+  - testA
+  - testB
+  subset_size: 256
+  random_state: 42
